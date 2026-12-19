@@ -279,7 +279,14 @@ class PresetManager:
             json.dump(data, f, ensure_ascii=False, indent=indent)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp_path, file_path)
+        for left in range(19, -1, -1):     # 다른 프로그램(JYOR 읽기·백신)이 잠깐 잡고 있으면 1초까지 다시 시도
+            try:
+                os.replace(tmp_path, file_path)
+                return
+            except PermissionError:
+                if not left:
+                    raise
+                time.sleep(0.05)
 
     def _backup_dir(self):
         return os.path.join(self.presets_dir, "backup")

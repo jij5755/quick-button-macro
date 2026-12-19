@@ -159,3 +159,18 @@ def test_locate_twins_by_position():
 def test_lock_can_nest():
     with jyor_sync.file_lock() as a, jyor_sync.file_lock() as b:
         assert a and b
+
+
+def test_save_waits_for_file_held_briefly(window):
+    """JYOR·백신이 파일을 잠깐 열고 있어도 저장 오류 없이 다시 시도한다."""
+    import threading
+    f = open(PRESET, "rb")
+    t = threading.Timer(0.2, f.close)
+    t.start()
+    data = _read()
+    data["sets"][0]["buttons"][0]["label"] = "잠깐 뒤"
+    try:
+        window.preset_manager._atomic_write_json(PRESET, data, indent=2)
+    finally:
+        t.join()
+    assert _read()["sets"][0]["buttons"][0]["label"] == "잠깐 뒤"
