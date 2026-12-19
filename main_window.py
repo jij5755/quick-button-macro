@@ -112,6 +112,7 @@ from constants import (
 )
 from models import ButtonSet, WidgetClipboard, PresetManager
 import jyor_link
+import jyor_sync
 from widgets import (SelectableButton, SelectableTextBox, SelectableImageButton,
                      SetListWidget, DraggableSetItem, ButtonContainerWidget)
 from dialogs import (
@@ -222,6 +223,73 @@ class QuickButtonMacro(QMainWindow):
         self._jyor_timer.timeout.connect(self.refresh_jyor_info)
         self._jyor_timer.start(jyor_link.REFRESH_MS)
         self.refresh_jyor_info()
+
+        # JYOR에서 고친 버튼 받기(2026-12-19): 1.5초마다 프리셋 파일이 밖에서 바뀌었는지 본다
+        self._jyor_edit_timer = QTimer(self)
+        self._jyor_edit_timer.timeout.connect(self._poll_jyor_edits)
+        self._jyor_edit_timer.start(jyor_sync.POLL_MS)
+
+    def _poll_jyor_edits(self):
+        """창·메뉴가 떠 있거나 마우스를 누른 동안은 쉰다(끌던 버튼이 바뀌지 않게). 저장 직전에는 어차피 다시 본다."""
+        if (self._jyor_closed or QApplication.activeModalWidget() is not None
+                or QApplication.activePopupWidget() is not None or QApplication.mouseButtons() != Qt.NoButton):
+            return
+        pm = self.preset_manager
+        if jyor_sync.signature(pm.preset_path(pm.current_preset)) == pm.seen_sig:
+            return                         # 대부분 여기서 끝 — 잠금도 안 잡는다
+        with jyor_sync.file_lock():
+            self._merge_jyor_edits(pm.current_preset)
+
+    def _merge_jyor_edits(self, preset_name):
+        """JYOR이 프리셋 파일에서 바꾼 칸만 메모리와 화면 버튼에 넣는다. 매크로에서도 고친 칸은 매크로 것을 둔다."""
+        got = self.preset_manager.take_external(preset_name)
+        if got is None:
+            return 0
+        base, found = got
+        names = [s.name for s in self.button_sets]
+        done = 0
+        for si, bi, diff in found:
+            set_name, old_buttons = base[si]
+            if not (si < len(names) and names[si] == set_name):
+                if names.count(set_name) != 1:
+                    continue
+                si = names.index(set_name)
+            data = self.button_sets[si].buttons
+            live = si == self.current_set_index and not self._current_set_load_failed
+            if live:
+                mem = [({"label": w.main_label, "label2": w.sub_label, "text": d["text"],
+                         "erp_code": getattr(w, "erp_code", "")}, (w.x(), w.y()))
+                       for w, d in zip(self.buttons, self.button_data)]
+            else:
+                mem = [(jyor_sync.values(b), (b.get("x"), b.get("y"))) for b in data]
+            old, pos = old_buttons[bi]
+            at = jyor_sync.locate(mem, bi, old, pos, len(old_buttons))
+            if at is None:
+                continue
+            diff = {f: v for f, v in diff.items() if mem[at][0][f] == old[f]}
+            if not diff:
+                continue
+            if live:
+                self._patch_live_button(at, diff)
+            if at < len(data) and jyor_sync.values(data[at]) == mem[at][0]:
+                data[at].update(diff)
+            done += 1
+        if done:
+            self.refresh_jyor_info()
+            self.statusBar().showMessage(f"JYOR에서 고친 버튼 {done}개를 반영했습니다.", 4000)
+        return done
+
+    def _patch_live_button(self, index, diff):
+        button, data = self.buttons[index], self.button_data[index]
+        if "label" in diff:
+            button.set_main_label(diff["label"])
+        if "label2" in diff:
+            button.set_sub_label(diff["label2"])
+        for f in ("label", "label2", "text"):
+            if f in diff:
+                data[f] = diff[f]
+        if "erp_code" in diff:
+            self._set_button_erp(button, diff["erp_code"])
 
     def refresh_jyor_info(self):
         """지금 화면 버튼들의 품목번호를 JYOR DB에서 읽어 정보 줄 갱신(읽기 전용, 실패 = 빈칸).
@@ -555,7 +623,13 @@ class QuickButtonMacro(QMainWindow):
         if not preset_name:
             self.duplicate_preset()  # 선택된 프리셋이 없으면 새 이름으로 저장
             return
-        
+
+        # 파일을 통째로 쓰기 전에 JYOR이 그사이 고친 버튼을 먼저 받아들인다(안 그러면 덮어써서 사라짐, 2026-12-19)
+        with jyor_sync.file_lock():
+            self._merge_jyor_edits(preset_name)
+            self._write_preset(preset_name)
+
+    def _write_preset(self, preset_name):
         # 현재 세트 데이터 저장
         if self.current_set_index < len(self.button_sets) and (self.buttons or self.textboxes or self.images):
             self.save_current_set()
@@ -812,6 +886,8 @@ class QuickButtonMacro(QMainWindow):
         # JYOR 조회 스레드가 돌고 있으면 창이 사라지기 전에 끝날 때까지 기다린다
         if getattr(self, "_jyor_timer", None) is not None:
             self._jyor_timer.stop()
+        if getattr(self, "_jyor_edit_timer", None) is not None:
+            self._jyor_edit_timer.stop()
         # 조회가 이미 끝났어도 '끝나면 한 번 더'는 끝남 신호로 큐에 남아 있을 수 있다 — 닫힘 표시로
         # 그 신호든 다른 갱신 요청이든 새 스레드를 못 띄우게 막고(2026-10-16), 도는 것만 기다린다.
         self._jyor_closed = True
