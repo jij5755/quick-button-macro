@@ -30,6 +30,8 @@ if __name__ == '__main__':
 
     try:
         from main_window import QuickButtonMacro
+        import jyor_sync
+        _sync_mark = jyor_sync.announce()   # JYOR에 '버튼 편집을 받을 줄 안다'고 알림(2026-12-19)
         window = QuickButtonMacro()
         window.showMaximized()      # 항상 최대화로 시작(2026-08-24 사용자 요청)
         sys.exit(app.exec_())

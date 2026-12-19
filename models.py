@@ -8,6 +8,7 @@ import datetime
 from PyQt5.QtCore import QPoint
 from PyQt5.QtGui import QColor
 
+import jyor_sync
 from constants import DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, PRESETS_DIR, META_FILE, GRID_SIZE
 
 
@@ -249,6 +250,8 @@ class PresetManager:
         self.presets_dir = PRESETS_DIR
         self.meta_file = META_FILE
         self.current_preset = ""
+        # JYOR 연동(2026-12-19): 마지막으로 읽거나 쓴 파일의 이름·서명·버튼 값 — 밖에서 바뀌었는지 알아보는 기준
+        self.seen_name, self.seen_sig, self.seen_sets = None, None, []
         self.ensure_preset_dir()
         self.load_meta()
 
@@ -333,6 +336,33 @@ class PresetManager:
             return data
         return None
 
+    def preset_path(self, name):
+        return os.path.join(self.presets_dir, f"{name}.json")
+
+    def _remember(self, name, data):
+        self.seen_name, self.seen_sig = name, jyor_sync.signature(self.preset_path(name))
+        self.seen_sets = jyor_sync.snapshot(data)
+
+    def take_external(self, name):
+        """JYOR이 파일에서 바꾼 것: (옛 기준본, 변경 목록) 또는 없으면 None. 부르면 그 파일을 '본 것'으로 친다."""
+        if not name or name != self.seen_name:
+            return None
+        sig = jyor_sync.signature(self.preset_path(name))
+        if sig is None or sig == self.seen_sig:
+            return None
+        try:
+            with open(self.preset_path(name), 'r', encoding='utf-8') as f:
+                now = jyor_sync.snapshot(json.load(f))
+        except Exception as e:
+            print(f"바뀐 프리셋 읽기 실패(다음에 다시): {e}")
+            return None
+        base, found = self.seen_sets, jyor_sync.changes(self.seen_sets, now)
+        self.seen_sig = sig
+        if found is None:                  # 세트·버튼 수가 다름 = JYOR 편집이 아님 → 예전처럼 화면 것을 따른다
+            return None
+        self.seen_sets = now
+        return (base, found) if found else None
+
     def get_preset_list(self):
         preset_files = []
         for file in os.listdir(self.presets_dir):
@@ -346,7 +376,9 @@ class PresetManager:
             self._backup_preset_file(name, file_path)
         except Exception as e:
             print(f"프리셋 백업 실패 (저장은 계속 진행): {e}")
-        self._atomic_write_json(file_path, data, indent=2)
+        with jyor_sync.file_lock():
+            self._atomic_write_json(file_path, data, indent=2)
+            self._remember(name, data)
         self.current_preset = name
         self.save_meta()
 
@@ -354,14 +386,16 @@ class PresetManager:
         file_path = os.path.join(self.presets_dir, f"{name}.json")
         if not os.path.exists(file_path):
             return None
-        try:
-            with open(file_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-        except Exception as e:
-            print(f"프리셋 '{name}' 파일 손상: {e}")
-            data = self._restore_from_backup(name, file_path)
-            if data is None:
-                return None
+        with jyor_sync.file_lock():
+            try:
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+            except Exception as e:
+                print(f"프리셋 '{name}' 파일 손상: {e}")
+                data = self._restore_from_backup(name, file_path)
+                if data is None:
+                    return None
+            self._remember(name, data)
         self.current_preset = name
         self.save_meta()
         return data
@@ -377,6 +411,8 @@ class PresetManager:
             return False
         try:
             os.rename(old_file_path, new_file_path)
+            if self.seen_name == old_name:
+                self.seen_name = new_name
             if self.current_preset == old_name:
                 self.current_preset = new_name
                 self.save_meta()
