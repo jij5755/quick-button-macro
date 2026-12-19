@@ -174,3 +174,12 @@ def test_save_waits_for_file_held_briefly(window):
     finally:
         t.join()
     assert _read()["sets"][0]["buttons"][0]["label"] == "잠깐 뒤"
+
+
+def test_relinked_item_refreshes_price_line(window, monkeypatch):
+    """품목을 바꾸면 가격 줄도 정기 갱신을 기다리지 않고 다시 읽는다."""
+    asked = []
+    monkeypatch.setattr(window, "refresh_jyor_info", lambda: asked.append([b.erp_code for b in window.buttons]))
+    _edit(0, 0, erp_code="777")
+    window._poll_jyor_edits()
+    assert asked and asked[0][0] == "777"
