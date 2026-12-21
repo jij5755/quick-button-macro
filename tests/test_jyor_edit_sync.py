@@ -183,3 +183,76 @@ def test_relinked_item_refreshes_price_line(window, monkeypatch):
     _edit(0, 0, erp_code="777")
     window._poll_jyor_edits()
     assert asked and asked[0][0] == "777"
+
+
+# ---- JYOR 검색 설정(2026-12-21): 매크로는 보존만 ----
+SET = {"jyor_search": "철드릴", "jyor_tap": "picker"}
+
+
+def _extra(b):
+    return {f: b[f] for f in jyor_sync.EXTRA if f in b}
+
+
+def test_search_settings_survive_saves_on_both_pages(window):
+    _edit(0, 1, **SET)
+    _edit(1, 0, **SET)
+    window._poll_jyor_edits()
+    window.buttons[1].move(300, 70)
+    window.save_current_set()
+    window.save_sets()
+    window.change_button_set(1)
+    window.save_current_set()
+    window.change_button_set(0)
+    window.save_current_set()
+    window.save_sets()
+    s = _read()["sets"]
+    assert [_extra(b) for b in s[0]["buttons"]] == [{}, SET, {}]          # 없는 버튼에는 빈 칸도 안 생김
+    assert [_extra(b) for b in s[1]["buttons"]] == [SET, {}]
+
+
+def test_search_settings_removed_in_jyor_stay_removed(window):
+    _edit(0, 0, **SET)
+    window._poll_jyor_edits()
+    data = _read()
+    for f in SET:
+        del data["sets"][0]["buttons"][0][f]
+    with open(PRESET, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    window._poll_jyor_edits()
+    window.save_current_set()
+    window.save_sets()
+    assert _extra(_read()["sets"][0]["buttons"][0]) == {}
+
+
+def test_search_settings_survive_close_and_restart(window):
+    from main_window import QuickButtonMacro
+    _edit(0, 2, **SET)
+    window.close()
+    w = QuickButtonMacro()
+    try:
+        assert _extra(w.button_data[2]) == SET
+    finally:
+        w._jyor_timer.stop()
+        w._jyor_edit_timer.stop()
+        w.close()
+    assert _extra(_read()["sets"][0]["buttons"][2]) == SET
+
+
+def test_search_settings_follow_copy_paste_and_quick_edit(window, monkeypatch):
+    import main_window
+    from PyQt5.QtCore import QPoint
+    _edit(0, 1, **SET)
+    window._poll_jyor_edits()
+    window.copy_button(window.buttons[1])
+    assert window.clipboard_handler.copy_widgets([window.buttons[1]])
+    window.clipboard_handler.paste_widgets(window, QPoint(50, 200))
+    assert [_extra(d) for d in window.button_data] == [{}, SET, {}, SET, SET]
+    monkeypatch.setattr(main_window.QuickEditDialog, "exec_", lambda d: 1)
+    window.save_current_set()
+    window.quick_edit_buttons(0)
+    assert [_extra(d) for d in window.button_data] == [{}, SET, {}, SET, SET]
+    monkeypatch.setattr(main_window.QMessageBox, "information", lambda *a: None)
+    for b in window.buttons:
+        b.is_selected = True
+    window.quick_edit_selected_buttons()
+    assert [_extra(b) for b in _read()["sets"][0]["buttons"]] == [{}, SET, {}, SET, SET]

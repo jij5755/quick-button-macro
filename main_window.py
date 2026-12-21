@@ -258,7 +258,8 @@ class QuickButtonMacro(QMainWindow):
             live = si == self.current_set_index and not self._current_set_load_failed
             if live:
                 mem = [({"label": w.main_label, "label2": w.sub_label, "text": d["text"],
-                         "erp_code": getattr(w, "erp_code", "")}, (w.x(), w.y()))
+                         "erp_code": getattr(w, "erp_code", ""),
+                         **{f: d.get(f, "") for f in jyor_sync.EXTRA}}, (w.x(), w.y()))
                        for w, d in zip(self.buttons, self.button_data)]
             else:
                 mem = [(jyor_sync.values(b), (b.get("x"), b.get("y"))) for b in data]
@@ -272,7 +273,7 @@ class QuickButtonMacro(QMainWindow):
             if live:
                 self._patch_live_button(at, diff)
             if at < len(data) and jyor_sync.values(data[at]) == mem[at][0]:
-                data[at].update(diff)
+                jyor_sync.put(data[at], diff)
             done += 1
         if done:
             self.refresh_jyor_info()
@@ -288,6 +289,7 @@ class QuickButtonMacro(QMainWindow):
         for f in ("label", "label2", "text"):
             if f in diff:
                 data[f] = diff[f]
+        jyor_sync.put(data, {f: diff[f] for f in jyor_sync.EXTRA if f in diff})
         if "erp_code" in diff:
             self._set_button_erp(button, diff["erp_code"])
 
@@ -1781,7 +1783,8 @@ class QuickButtonMacro(QMainWindow):
                     "custom_style": getattr(button, "custom_style", False),  # 통합 스타일 플래그(리뷰: 저장 누락이었음)
                     "custom_size": button.custom_size,  # 개별 설정 상태 저장
                     "custom_font": button.custom_font,
-                    "custom_color": button.custom_color
+                    "custom_color": button.custom_color,
+                    **jyor_sync.extras(self.button_data[i])      # JYOR 검색 설정(2026-12-21)
                 })
         
         # 현재 텍스트 박스 상태 저장
@@ -1927,7 +1930,7 @@ class QuickButtonMacro(QMainWindow):
                 custom_color = button_info.get("custom_color", False)
                 
                 self.create_button(button_info["label"], button_info["text"], x, y, width, height, label2,
-                                   erp_code=button_info.get("erp_code", ""))
+                                   erp_code=button_info.get("erp_code", ""), jyor=button_info)
                 
                 # 마지막에 생성된 버튼의 개별 설정 상태 설정
                 if len(self.buttons) > 0:
@@ -2165,7 +2168,8 @@ class QuickButtonMacro(QMainWindow):
                 "erp_code": button_info.get("erp_code", ""),
                 "custom_size": button_info.get("custom_size", False),
                 "custom_font": button_info.get("custom_font", False),
-                "custom_color": button_info.get("custom_color", False)
+                "custom_color": button_info.get("custom_color", False),
+                **jyor_sync.extras(button_info)
             })
         
         # 편집 대화상자 표시
@@ -2221,7 +2225,7 @@ class QuickButtonMacro(QMainWindow):
                         button_info["width"],
                         button_info["height"],
                         button_info.get("label2", ""),  # 두 번째 줄 레이블
-                        erp_code=button_info.get("erp_code", "")
+                        erp_code=button_info.get("erp_code", ""), jyor=button_info
                     )
                     
                     # 마지막 생성된 버튼의 개별 설정 상태 설정
@@ -2258,7 +2262,8 @@ class QuickButtonMacro(QMainWindow):
                     "erp_code": getattr(button, "erp_code", ""),
                     "custom_size": button.custom_size,
                     "custom_font": button.custom_font,
-                    "custom_color": button.custom_color
+                    "custom_color": button.custom_color,
+                    **jyor_sync.extras(self.button_data[button_idx])
                 })
 
         # 버튼이 없으면 종료
@@ -2289,6 +2294,8 @@ class QuickButtonMacro(QMainWindow):
                     self.button_data[button_idx]["label"] = updated_data["label"]
                     self.button_data[button_idx]["label2"] = updated_data.get("label2", "")
                     self.button_data[button_idx]["text"] = updated_data["text"]
+                    jyor_sync.put(self.button_data[button_idx],
+                                  {f: updated_data.get(f, "") for f in jyor_sync.EXTRA})
                 self._set_button_erp(button, updated_data.get("erp_code", ""))
 
             # 변경 사항 저장
@@ -2596,8 +2603,10 @@ class QuickButtonMacro(QMainWindow):
 
 
     
-    def create_button(self, label, text, x=10, y=10, width=None, height=None, label2="", erp_code=""):
-        """버튼 생성. erp_code = JYOR 품목번호(2026-10-05, 버튼 아래 구경·가격 표시)"""
+    def create_button(self, label, text, x=10, y=10, width=None, height=None, label2="", erp_code="",
+                      jyor=None):
+        """버튼 생성. erp_code = JYOR 품목번호(2026-10-05, 버튼 아래 구경·가격 표시).
+        jyor = 검색 설정(jyor_sync.EXTRA)을 이어받을 버튼 데이터(2026-12-21)"""
         if width is None:
             width = self.button_width
         if height is None:
@@ -2612,7 +2621,8 @@ class QuickButtonMacro(QMainWindow):
             "custom_style": False,  # 통합 스타일 플래그 추가
             "custom_size": False,  # 기본 상태는 개별 설정 비활성화
             "custom_font": False,
-            "custom_color": False
+            "custom_color": False,
+            **jyor_sync.extras(jyor or {})
         }
         
         # 버튼 생성
@@ -3080,7 +3090,8 @@ class QuickButtonMacro(QMainWindow):
             button.width(),
             button.height(),
             button.sub_label,
-            erp_code=getattr(button, "erp_code", "")     # 리뷰: 복사본에서 품목번호가 빠졌었다
+            erp_code=getattr(button, "erp_code", ""),    # 리뷰: 복사본에서 품목번호가 빠졌었다
+            jyor=button_data
         )
         
         # 개별 설정 상태 복사
