@@ -10,8 +10,10 @@ import os
 from ctypes import wintypes
 
 SYNC_MARK = "QuickButtonMacro_JYOR_Sync_v1"          # 이 이름이 있으면 JYOR이 편집을 허용한다
+SEARCH_MARK = "QuickButtonMacro_JYOR_Sync_v2"        # JYOR 검색 설정(EXTRA)도 보존할 줄 안다(2026-12-21)
 FILE_LOCK = "QuickButtonMacro_PresetFile_Lock"
-FIELDS = ("label", "label2", "text", "erp_code")
+EXTRA = ("jyor_search", "jyor_tap")                  # JYOR만 쓰는 칸 — 매크로는 보존만, 값이 있을 때만 적는다
+FIELDS = ("label", "label2", "text", "erp_code") + EXTRA
 POLL_MS = 1500
 
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -25,7 +27,7 @@ _k32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 def announce():
     """'편집을 받을 줄 안다'는 표시. 돌려준 핸들은 프로세스가 끝날 때 저절로 닫힌다."""
-    return _k32.CreateMutexW(None, False, SYNC_MARK)
+    return [_k32.CreateMutexW(None, False, n) for n in (SYNC_MARK, SEARCH_MARK)]
 
 
 @contextlib.contextmanager
@@ -52,6 +54,20 @@ def signature(path):
 
 def values(button):
     return {f: str(button.get(f) or "") for f in FIELDS}
+
+
+def extras(button):
+    """버튼 데이터에서 JYOR 검색 설정만(빈 칸은 뺌)."""
+    return {f: str(button[f]) for f in EXTRA if button.get(f)}
+
+
+def put(button, diff):
+    """받은 칸을 버튼 데이터에 넣음. 비운 검색 설정은 칸째 지운다."""
+    for f, v in diff.items():
+        if f in EXTRA and not v:
+            button.pop(f, None)
+        else:
+            button[f] = v
 
 
 def snapshot(data):

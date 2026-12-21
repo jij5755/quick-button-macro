@@ -7,6 +7,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont, QColor, QPalette
 
+import jyor_sync
 from constants import DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE
 
 
@@ -343,7 +344,7 @@ class QuickEditDialog(QDialog):
         self.form_layout.addWidget(line)
         for button_data in self.buttons_data:
             self.add_button_row(button_data["label"], button_data["text"], button_data.get("label2", ""),
-                                button_data.get("erp_code", ""))
+                                button_data.get("erp_code", ""), jyor_sync.extras(button_data))
         scroll_area.setWidget(content_widget)
         buttons_layout = QHBoxLayout()
         add_button = QPushButton("버튼 추가")
@@ -360,7 +361,7 @@ class QuickEditDialog(QDialog):
         main_layout.addLayout(buttons_layout)
         self.setLayout(main_layout)
 
-    def add_button_row(self, label="", text="", label2="", erp_code=""):
+    def add_button_row(self, label="", text="", label2="", erp_code="", jyor=None):
         row_widget = QWidget()
         row_layout = QHBoxLayout(row_widget)
         row_layout.setContentsMargins(0, 5, 0, 5)
@@ -387,7 +388,8 @@ class QuickEditDialog(QDialog):
             "label_edit": label_edit,
             "label2_edit": label2_edit,
             "text_edit": text_edit,
-            "erp_edit": erp_edit
+            "erp_edit": erp_edit,
+            "jyor": jyor or {}             # JYOR 검색 설정 — 여기서는 안 보이고 그대로 이어받음
         })
         return row_widget
 
@@ -411,7 +413,7 @@ class QuickEditDialog(QDialog):
             result.append({
                 "label": label, "label2": label2, "text": text, "erp_code": row["erp_edit"].text().strip(),
                 "x": 10, "y": 10, "width": 150, "height": 40,
-                "custom_size": False, "custom_font": False, "custom_color": False
+                "custom_size": False, "custom_font": False, "custom_color": False, **row["jyor"]
             })
         return result
 
